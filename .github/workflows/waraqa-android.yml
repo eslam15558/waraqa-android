@@ -13,8 +13,6 @@ jobs:
         include:
           - abi: arm64
             rust: aarch64-linux-android
-          - abi: x86_64
-            rust: x86_64-linux-android
     env:
       BUILD_TYPE: canary
       PUBLIC_PATH: /
