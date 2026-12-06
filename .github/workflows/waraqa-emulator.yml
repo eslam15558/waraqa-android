@@ -35,7 +35,7 @@ jobs:
       - name: Run emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 36
           target: google_apis
           arch: x86_64
           disable-animations: true
@@ -43,17 +43,22 @@ jobs:
           script: |
             adb wait-for-device
             mkdir -p shots
-            ls -l /tmp/apk
-            APK=$(ls /tmp/apk/*-signed.apk 2>/dev/null | head -1)
-            if [ -z "$APK" ]; then APK=$(ls /tmp/apk/*.apk | head -1); fi
-            echo "installing $APK"
-            adb install -r "$APK" | tee shots/install.txt
-            adb shell pm list packages | grep -i waraqa | tee shots/packages.txt || true
-            adb shell am start -W -n com.eslam.waraqa/app.affine.pro.MainActivity | tee shots/start.txt
-            sleep 60
+            echo "device sdk: $(adb shell getprop ro.build.version.sdk)" | tee shots/device.txt
+            echo "abi: $(adb shell getprop ro.product.cpu.abi)" | tee -a shots/device.txt
+            ls -l /tmp/apk | tee -a shots/device.txt
+            APK=$(ls /tmp/apk/*.apk | head -1)
+            echo "apk: $APK" | tee -a shots/device.txt
+            BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
+            "$BT/aapt2" dump badging "$APK" 2>&1 | head -3 | tee shots/badging.txt || true
+            adb install -r -d "$APK" 2>&1 | tee shots/install.txt
+            adb shell pm list packages 2>/dev/null | grep -i waraqa | tee shots/packages.txt || echo "NOT_INSTALLED" | tee -a shots/packages.txt
+            COMP=$(adb shell cmd package resolve-activity --brief com.eslam.waraqa 2>/dev/null | tail -1 | tr -d '\r')
+            echo "component: $COMP" | tee shots/activity.txt
+            adb shell am start -W -n "$COMP" 2>&1 | tee shots/start.txt
+            sleep 45
             adb exec-out screencap -p > shots/01-launch.png
-            adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | head -4 > shots/focus.txt || true
-            adb logcat -d -t 400 | tail -200 > shots/logcat.txt || true
+            adb shell dumpsys window 2>/dev/null | grep -E "mCurrentFocus" | head -2 | tee shots/focus.txt || true
+            adb logcat -d -t 600 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime" | tail -120 > shots/logcat.txt || true
       - name: Commit screenshots
         if: always()
         run: |
