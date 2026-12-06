@@ -32,6 +32,35 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm || true
+      - name: Write tap helper
+        run: |
+          cat > /tmp/tapre.py <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          path, pattern = sys.argv[1], sys.argv[2]
+          rx = re.compile(pattern, re.I)
+          try:
+              root = ET.parse(path).getroot()
+          except Exception:
+              sys.exit(0)
+          for node in root.iter('node'):
+              label = (node.get('text') or '') + ' ' + (node.get('content-desc') or '')
+              label = label.strip()
+              if not label or not rx.search(label):
+                  continue
+              b = node.get('bounds') or ''
+              m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', b)
+              if not m:
+                  continue
+              x1, y1, x2, y2 = map(int, m.groups())
+              print('%d %d' % ((x1 + x2) // 2, (y1 + y2) // 2))
+              sys.exit(0)
+          sys.exit(0)
+          PY
+          python3 -c "print(open('/tmp/tapre.py').read()[:120])"
+      - name: Fetch Arabic keyboard
+        run: |
+          curl -sL -o /tmp/adbkb.apk https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk || true
+          ls -l /tmp/adbkb.apk || true
       - name: Write emulator script
         run: |
           cat > /tmp/emu.sh <<'SH'
@@ -39,28 +68,79 @@ jobs:
           set -x
           adb wait-for-device
           mkdir -p shots
+          : > shots/actions.txt
+          log() { echo "$@" | tee -a shots/actions.txt; }
+          dump() {
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+            adb pull /sdcard/ui.xml "shots/ui-$1.xml" >/dev/null 2>&1
+          }
+          tapre() {
+            dump "$1"
+            XY=$(python3 /tmp/tapre.py "shots/ui-$1.xml" "$2")
+            log "tapre[$1] /$2/ -> [$XY]"
+            if [ -n "$XY" ]; then adb shell input tap $XY; sleep 3; fi
+          }
+          shot() { adb exec-out screencap -p > "shots/$1.png"; log "shot $1"; }
           adb shell getprop ro.build.version.sdk | tee shots/device.txt
           adb shell getprop ro.product.cpu.abi | tee -a shots/device.txt
           APK=$(find /tmp/apk -name '*-signed.apk' | head -1)
           [ -z "$APK" ] && APK=$(find /tmp/apk -name '*.apk' | head -1)
           echo "apk=$APK" | tee -a shots/device.txt
           ls -l "$APK" | tee -a shots/device.txt
-          AAPT=$(find /usr/local/lib/android/sdk/build-tools -name aapt2 2>/dev/null | sort | tail -1)
-          echo "aapt=$AAPT" | tee -a shots/device.txt
-          if [ -n "$AAPT" ]; then "$AAPT" dump badging "$APK" 2>&1 | head -4 | tee shots/badging.txt; fi
           adb install -r -d "$APK" 2>&1 | tee shots/install.txt
           adb shell pm list packages 2>/dev/null | grep -i waraqa | tee shots/packages.txt
           adb shell dumpsys package com.eslam.waraqa 2>/dev/null | grep -Ei "versionName|versionCode|targetSdk|minSdk|primaryCpuAbi" | head -8 | tee shots/sdk.txt
           COMP=$(adb shell cmd package resolve-activity --brief com.eslam.waraqa 2>/dev/null | tail -1 | tr -d '\r')
           echo "component=$COMP" | tee shots/activity.txt
+          adb install -r /tmp/adbkb.apk 2>&1 | tee -a shots/actions.txt || true
+          adb shell ime enable com.android.adbkeyboard/.AdbIME 2>&1 | tee -a shots/actions.txt || true
+          adb shell ime set com.android.adbkeyboard/.AdbIME 2>&1 | tee -a shots/actions.txt || true
           adb shell am start -W -n "$COMP" 2>&1 | tee shots/start.txt
           sleep 45
-          adb exec-out screencap -p > shots/01-launch.png
-          adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | head -2 | tee shots/focus.txt
+          shot 01-launch
+          dump 01
+          log "=== step: open new page ==="
+          adb shell input tap 270 600
+          sleep 6
+          shot 02-after-new-tap
+          dump 02
+          log "=== step: type arabic title ==="
+          adb shell am broadcast -a ADB_INPUT_TEXT --es msg 'اختبار ورقة' 2>&1 | tee -a shots/actions.txt
+          sleep 3
+          adb shell am broadcast -a ADB_INPUT_ENTER 2>&1 | tee -a shots/actions.txt || true
+          sleep 3
+          shot 03-arabic-title
+          dump 03
+          log "=== step: switch to canvas ==="
+          tapre 04 "edgeless|canvas|whiteboard|switch view"
+          dump 05
+          XY=$(python3 /tmp/tapre.py shots/ui-05.xml "more|options|menu|\.\.\.")
+          if [ -n "$XY" ] && ! grep -qiE "edgeless|canvas" shots/ui-05.xml; then
+            log "trying more-menu at [$XY]"
+            adb shell input tap $XY
+            sleep 3
+            tapre 06 "edgeless|canvas|whiteboard"
+          fi
+          sleep 3
+          shot 07-canvas
+          dump 07
+          log "=== step: persistence check ==="
+          adb shell am force-stop com.eslam.waraqa
+          sleep 3
+          adb shell am start -W -n "$COMP" 2>&1 | tee -a shots/restart.txt
+          sleep 30
+          shot 08-after-restart
+          dump 08
+          if grep -q "اختبار ورقة" shots/ui-08.xml; then
+            echo "PERSIST=yes" | tee -a shots/persist.txt
+          else
+            echo "PERSIST=not-found-on-home" | tee -a shots/persist.txt
+          fi
+          grep -o 'text="[^"]*"' shots/ui-08.xml | sort -u | head -40 | tee -a shots/persist.txt
           adb logcat -d -t 800 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime|FATAL" | tail -150 > shots/logcat.txt
           SH
           chmod +x /tmp/emu.sh
-          cat /tmp/emu.sh | head -5
+          head -5 /tmp/emu.sh
       - name: Run emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -80,7 +160,7 @@ jobs:
           ls -l test-artifacts || true
           git checkout -B ci-shots
           git add -A test-artifacts
-          git commit -m "emulator screenshots for build run ${{ inputs.run_id }}" || echo "nothing to commit"
+          git commit -m "emulator flow test for build run ${{ inputs.run_id }}" || echo "nothing to commit"
           git push -f origin HEAD:refs/heads/ci-shots
       - uses: actions/upload-artifact@v4
         if: always()
