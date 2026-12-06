@@ -1,0 +1,7 @@
+Starting: Intent { cmp=com.eslam.waraqa/app.affine.pro.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.eslam.waraqa/app.affine.pro.MainActivity
+TotalTime: 3986
+WaitTime: 4027
+Complete

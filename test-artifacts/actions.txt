@@ -1,0 +1,36 @@
+apk=/tmp/apk/packages/frontend/apps/android/App/app/build/outputs/apk/canary/release/app-canary-release-unsigned-signed.apk
+component=com.eslam.waraqa/app.affine.pro.MainActivity
+Performing Streamed Install
+Success
+imeid=
+shot 01-launch
+=== create new page ===
+shot 02-new-doc
+=== focus title ===
+      mInputShown=true
+  mFallbackInputConnection=RemoteInputConnectionImpl{connection=android.view.inputmethod.BaseInputConnection@b1d88d1 mDeactivateRequested=false mServedView=null}
+  mServedView=app.affine.pro.AffineEditorWebView{4f25b84 VFED..C.. .F...... 0,0-320,640 #7f08022d app:id/webview aid=1073741824}
+  mServedInputConnection=RemoteInputConnectionImpl{connection=o5.f@16c5fa4 mDeactivateRequested=false mServedView=app.affine.pro.AffineEditorWebView{4f25b84 VFED..C.. .F...... 0,0-320,640 #7f08022d app:id/webview aid=1073741824}}
+  mServedInputConnectionHandler=Handler (android.os.Handler) {d20e10d}
+shot 03-title-focused
+=== input A: ascii via ADB_INPUT_TEXT ===
+Broadcasting: Intent { act=ADB_INPUT_TEXT flg=0x400000 (has extras) }
+Broadcast completed: result=0
+shot 04-ascii
+=== input B: arabic via clipboard paste ===
+No shell command implementation.
+shot 05-arabic-paste
+=== input C: arabic via ADB_INPUT_B64 ===
+b64=2YjYsdmC2Kkg2LnYsdio2YrYqQ==
+Broadcasting: Intent { act=ADB_INPUT_B64 flg=0x400000 (has extras) }
+Broadcast completed: result=0
+shot 06-arabic-b64
+=== header icons ===
+shot 07-header-pen
+shot 08-header-dots
+shot 09-after-back
+=== persistence ===
+shot 10-after-restart
+=== all pages list ===
+shot 11-pages-list
+  mCurrentFocus=Window{91f2736 u0 com.eslam.waraqa/app.affine.pro.MainActivity}
