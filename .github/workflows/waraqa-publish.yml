@@ -28,7 +28,8 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
-          APK=$(ls apk/*-signed.apk | head -1)
+          APK=$(find apk -name '*-signed.apk' | head -1)
+          if [ -z "$APK" ]; then echo "no signed apk in artifact"; find apk -name '*.apk'; exit 1; fi
           ls -l "$APK"
           {
             echo "Waraqa Android build"
