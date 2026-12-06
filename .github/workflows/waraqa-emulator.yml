@@ -89,12 +89,23 @@ jobs:
           ls -l "$APK" | tee -a shots/device.txt
           adb install -r -d "$APK" 2>&1 | tee shots/install.txt
           adb shell pm list packages 2>/dev/null | grep -i waraqa | tee shots/packages.txt
+          if ! adb shell pm list packages 2>/dev/null | grep -qi waraqa; then
+            log "INSTALL_FAILED - aborting flow"
+            adb exec-out screencap -p > shots/00-install-failed.png
+            adb shell dumpsys package com.eslam.waraqa > shots/package-dump.txt 2>&1 || true
+            exit 0
+          fi
           adb shell dumpsys package com.eslam.waraqa 2>/dev/null | grep -Ei "versionName|versionCode|targetSdk|minSdk|primaryCpuAbi" | head -8 | tee shots/sdk.txt
           COMP=$(adb shell cmd package resolve-activity --brief com.eslam.waraqa 2>/dev/null | tail -1 | tr -d '\r')
           echo "component=$COMP" | tee shots/activity.txt
           adb install -r /tmp/adbkb.apk 2>&1 | tee -a shots/actions.txt || true
-          adb shell ime enable com.android.adbkeyboard/.AdbIME 2>&1 | tee -a shots/actions.txt || true
-          adb shell ime set com.android.adbkeyboard/.AdbIME 2>&1 | tee -a shots/actions.txt || true
+          adb shell pm list packages 2>/dev/null | grep -i adbkeyboard | tee -a shots/actions.txt || true
+          IMEID=$(adb shell ime list -a -s 2>/dev/null | grep -i adbkeyboard | head -1 | tr -d '\r')
+          log "imeid=$IMEID"
+          if [ -n "$IMEID" ]; then
+            adb shell ime enable "$IMEID" 2>&1 | tee -a shots/actions.txt
+            adb shell ime set "$IMEID" 2>&1 | tee -a shots/actions.txt
+          fi
           adb shell am start -W -n "$COMP" 2>&1 | tee shots/start.txt
           sleep 45
           shot 01-launch
@@ -105,7 +116,11 @@ jobs:
           shot 02-after-new-tap
           dump 02
           log "=== step: type arabic title ==="
-          adb shell am broadcast -a ADB_INPUT_TEXT --es msg 'اختبار ورقة' 2>&1 | tee -a shots/actions.txt
+          B64=$(printf '%s' 'اختبار ورقة' | base64 | tr -d '\n')
+          log "b64=$B64"
+          adb shell am broadcast -a ADB_INPUT_B64 --es msg "$B64" 2>&1 | tee -a shots/actions.txt
+          sleep 2
+          grep -o 'text="[^"]*"' shots/ui-03.xml 2>/dev/null | head -20 | tee -a shots/actions.txt || true
           sleep 3
           adb shell am broadcast -a ADB_INPUT_ENTER 2>&1 | tee -a shots/actions.txt || true
           sleep 3
