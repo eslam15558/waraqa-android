@@ -38,12 +38,31 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - name: SDK and Rust
+      - name: Android SDK and Rust
         run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
-          rustup toolchain install 1.97.1 --profile minimal
-          rustup target add --toolchain 1.97.1 ${{ matrix.rust }}
+          PRE=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          ls "$PRE" 2>/dev/null || true
+          echo "ndk: $(ls "$PRE/ndk" 2>/dev/null | tr '\n' ' ')"
+          echo "platforms: $(ls "$PRE/platforms" 2>/dev/null | tr '\n' ' ')"
+          echo "build-tools: $(ls "$PRE/build-tools" 2>/dev/null | tr '\n' ' ')"
+          SDKM=$(ls -d "$PRE"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          echo "sdkmanager: $SDKM"
+          if [ -n "$SDKM" ] && [ -n "$(ls "$PRE/ndk" 2>/dev/null)" ]; then
+            SDK="$PRE"
+          else
+            SDK="$HOME/android-sdk"
+            mkdir -p "$SDK"
+            { yes || true; } | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+            "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          fi
+          echo "using SDK: $SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97.1 --profile minimal || true
+          rustup target add --toolchain 1.97.1 ${{ matrix.rust }} || true
+          rustup target add ${{ matrix.rust }} || true
+          rustup show || true
       - name: Waraqa branding and standalone config
         run: |
           python3 - <<'PY'
@@ -60,29 +79,31 @@ jobs:
           p.write_text(p.read_text().replace('>AFFiNE<','>ورقة<').replace('>app.affine.pro<','>com.eslam.waraqa<'))
           p=base/'App/app/src/main/AndroidManifest.xml'
           s=p.read_text().replace('android:scheme="affine"','android:scheme="waraqa"')
-          s=s.replace('<application','<application',1).replace('android:name=".AFFiNEApp"','android:name="app.affine.pro.AFFiNEApp"').replace('android:name=".MainActivity"','android:name="app.affine.pro.MainActivity"').replace('android:name=".ai.AIActivity"','android:name="app.affine.pro.ai.AIActivity"')
-          s=s.replace('<!-- Permissions -->','<!-- Permissions -->').replace('</application>','<meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/><meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false"/></application>')
+          s=s.replace('android:name=".AFFiNEApp"','android:name="app.affine.pro.AFFiNEApp"').replace('android:name=".MainActivity"','android:name="app.affine.pro.MainActivity"').replace('android:name=".ai.AIActivity"','android:name="app.affine.pro.ai.AIActivity"')
+          s=s.replace('</application>','<meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/><meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false"/></application>')
           p.write_text(s)
-          # Replace launch icons with an original paper glyph. Keep legal files untouched.
           res=base/'App/app/src/main/res'
           vector='''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#17483F" android:pathData="M0,0h108v108h-108z"/><path android:fillColor="#F7F4E9" android:pathData="M31,23h34l14,14v48h-48z"/><path android:fillColor="#A6CEB8" android:pathData="M65,23v14h14z"/><path android:strokeColor="#17483F" android:strokeWidth="3" android:pathData="M40,49h29M40,59h24M40,69h18"/></vector>'''
+          (res/'drawable').mkdir(parents=True,exist_ok=True)
           for name in ['ic_launcher','ic_launcher_round','ic_launcher_foreground']:
               (res/'drawable'/f'{name}.xml').write_text(vector)
           for p in res.glob('mipmap-*/*'):
               if p.stem in ['ic_launcher','ic_launcher_round','ic_launcher_foreground']:
                   p.unlink()
           for density in ['mipmap-mdpi','mipmap-hdpi','mipmap-xhdpi','mipmap-xxhdpi','mipmap-xxxhdpi','mipmap-anydpi-v26']:
-              for name in ['ic_launcher','ic_launcher_round']:
-                  (res/density/f'{name}.xml').write_text(vector)
+              d=res/density
+              if d.exists():
+                  for name in ['ic_launcher','ic_launcher_round']:
+                      (d/f'{name}.xml').write_text(vector)
           p=root/'packages/frontend/core/src/mobile/dialogs/setting/index.tsx'
           p.write_text(p.read_text().replace("title: 'AFFiNE'", "title: 'ورقة'"))
           p=root/'packages/frontend/core/src/mobile/dialogs/setting/about/index.tsx'
-          p.write_text(p.read_text().replace('<SettingGroup title=', '<SettingGroup title=',1).replace('<RowLayout label={t[', '<RowLayout label={t[',1).replace('</SettingGroup>', '<RowLayout label="المصدر"><a href="https://github.com/toeverything/AFFiNE">مبني على AFFiNE. راجع تراخيص MIT وMPL وEE المرفقة.</a></RowLayout></SettingGroup>'))
-          # Include unmodified license texts inside installed assets.
+          p.write_text(p.read_text().replace('</SettingGroup>', '<RowLayout label="المصدر"><a href="https://github.com/toeverything/AFFiNE">مبني على AFFiNE. راجع تراخيص MIT وMPL وEE المرفقة.</a></RowLayout></SettingGroup>'))
           legal=base/'App/app/src/main/assets/legal'
           legal.mkdir(parents=True,exist_ok=True)
           for src in [root/'LICENSE',root/'LICENSE-MIT',root/'packages/common/native/LICENSE',root/'packages/backend/server/LICENSE']:
-              (legal/str(src).replace('/','_')).write_bytes(src.read_bytes())
+              if src.exists():
+                  (legal/str(src).replace('/','_')).write_bytes(src.read_bytes())
           firebase={'project_info':{'project_number':'1','project_id':'waraqa-local-test','storage_bucket':'waraqa-local-test.appspot.com'},'client':[{'client_info':{'mobilesdk_app_id':'1:1:android:0000000000000000','android_client_info':{'package_name':'com.eslam.waraqa'}},'oauth_client':[],'api_key':[{'current_key':'ci-placeholder'}],'services':{'appinvite_service':{'other_platform_oauth_client':[]}}}],'configuration_version':'1'}
           (base/'App/app/google-services.json').write_text(json.dumps(firebase))
           p=base/'App/gradle/gradle-daemon-jvm.properties'
@@ -92,8 +113,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: |
           corepack enable
-          yarn workspaces focus @affine/monorepo @affine-tools/cli @affine/android
-          yarn affine init
+          yarn install --immutable || yarn install
       - name: Build web assets
         run: yarn affine @affine/android build
       - name: Capacitor sync
