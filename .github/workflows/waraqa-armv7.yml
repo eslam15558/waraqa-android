@@ -1,0 +1,243 @@
+name: Waraqa armv7 build
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      BUILD_TYPE: canary
+      PUBLIC_PATH: /
+      AFFINE_ANDROID_NATIVE_TARGET: arm
+      AFFINE_ANDROID_CARGO_PROFILE: release
+      HUSKY: '0'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      SENTRYCLI_SKIP_DOWNLOAD: '1'
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 90d9ee1c85457452393dc53d5f693804c955ffbf
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK and Rust
+        run: |
+          PRE=/usr/local/lib/android/sdk
+          SDKM=$(ls -d "$PRE"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          if [ -n "$SDKM" ] && [ -n "$(ls "$PRE/ndk" 2>/dev/null)" ]; then
+            SDK="$PRE"
+          else
+            SDK="$HOME/android-sdk"
+            mkdir -p "$SDK"
+            { yes || true; } | "$SDKM" --sdk_root="$SDK" --licenses > /dev/null 2>&1 || true
+            "$SDKM" --sdk_root="$SDK" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          fi
+          echo "using SDK: $SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97.1 --profile minimal || true
+          rustup target add --toolchain 1.97.1 armv7-linux-androideabi || true
+          rustup target add armv7-linux-androideabi || true
+          rustup show || true
+      - name: Waraqa branding and standalone config
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          root=Path('.')
+          base=root/'packages/frontend/apps/android'
+          p=base/'capacitor.config.ts'
+          s=p.read_text().replace("appId: 'app.affine.pro'", "appId: 'com.eslam.waraqa'").replace("appName: 'AFFiNE'", "appName: 'ورقة'")
+          p.write_text(s)
+          p=base/'App/app/build.gradle'
+          p.write_text(p.read_text().replace('applicationId = "app.affine.pro"','applicationId = "com.eslam.waraqa"'))
+          p=base/'App/app/src/main/res/values/strings.xml'
+          p.write_text(p.read_text().replace('>AFFiNE<','>ورقة<').replace('>app.affine.pro<','>com.eslam.waraqa<'))
+          p=base/'App/app/src/main/AndroidManifest.xml'
+          s=p.read_text().replace('android:scheme="affine"','android:scheme="waraqa"')
+          s=s.replace('android:name=".AFFiNEApp"','android:name="app.affine.pro.AFFiNEApp"').replace('android:name=".MainActivity"','android:name="app.affine.pro.MainActivity"').replace('android:name=".ai.AIActivity"','android:name="app.affine.pro.ai.AIActivity"')
+          s=s.replace('</application>','<meta-data android:name="firebase_analytics_collection_enabled" android:value="false"/><meta-data android:name="firebase_crashlytics_collection_enabled" android:value="false"/></application>')
+          p.write_text(s)
+          res=base/'App/app/src/main/res'
+          vector='''<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#17483F" android:pathData="M0,0h108v108h-108z"/><path android:fillColor="#F7F4E9" android:pathData="M31,23h34l14,14v48h-48z"/><path android:fillColor="#A6CEB8" android:pathData="M65,23v14h14z"/><path android:strokeColor="#17483F" android:strokeWidth="3" android:pathData="M40,49h29M40,59h24M40,69h18"/></vector>'''
+          (res/'drawable').mkdir(parents=True,exist_ok=True)
+          for name in ['ic_launcher','ic_launcher_round','ic_launcher_foreground']:
+              (res/'drawable'/f'{name}.xml').write_text(vector)
+          for p in res.glob('mipmap-*/*'):
+              if p.stem in ['ic_launcher','ic_launcher_round','ic_launcher_foreground']:
+                  p.unlink()
+          for density in ['mipmap-mdpi','mipmap-hdpi','mipmap-xhdpi','mipmap-xxhdpi','mipmap-xxxhdpi','mipmap-anydpi-v26']:
+              d=res/density
+              if d.exists():
+                  for name in ['ic_launcher','ic_launcher_round']:
+                      (d/f'{name}.xml').write_text(vector)
+          p=root/'packages/frontend/core/src/mobile/dialogs/setting/index.tsx'
+          p.write_text(p.read_text().replace("title: 'AFFiNE'", "title: 'ورقة'"))
+          p=root/'packages/frontend/core/src/mobile/dialogs/setting/about/index.tsx'
+          p.write_text(p.read_text().replace('</SettingGroup>', '<RowLayout label="المصدر"><a href="https://github.com/toeverything/AFFiNE">مبني على AFFiNE. راجع تراخيص MIT وMPL وEE المرفقة.</a></RowLayout></SettingGroup>'))
+          legal=base/'App/app/src/main/assets/legal'
+          legal.mkdir(parents=True,exist_ok=True)
+          for src in [root/'LICENSE',root/'LICENSE-MIT',root/'packages/common/native/LICENSE',root/'packages/backend/server/LICENSE']:
+              if src.exists():
+                  (legal/str(src).replace('/','_')).write_bytes(src.read_bytes())
+          firebase={'project_info':{'project_number':'1','project_id':'waraqa-local-test','storage_bucket':'waraqa-local-test.appspot.com'},'client':[{'client_info':{'mobilesdk_app_id':'1:1:android:0000000000000000','android_client_info':{'package_name':'com.eslam.waraqa'}},'oauth_client':[],'api_key':[{'current_key':'ci-placeholder'}],'services':{'appinvite_service':{'other_platform_oauth_client':[]}}}],'configuration_version':'1'}
+          (base/'App/app/google-services.json').write_text(json.dumps(firebase))
+          p=base/'App/gradle/gradle-daemon-jvm.properties'
+          if p.exists():p.unlink()
+          (root/'WARAQA-SOURCE.md').write_text('Waraqa personal development/test build. Source: https://github.com/toeverything/AFFiNE at 90d9ee1c85457452393dc53d5f693804c955ffbf. Original license and notices preserved. No upstream affiliation. Cloud/AI still require upstream services and their terms. Native common code has EE/CE licensing; not MIT-only.\n')
+          PY
+      - name: Enable armeabi-v7a target
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('packages/frontend/apps/android/App/app/build.gradle')
+          s = p.read_text()
+          old = "def nativeAbi = nativeTarget == 'x86_64' ? 'x86_64' : 'arm64-v8a'"
+          new = "def nativeAbi = nativeTarget == 'x86_64' ? 'x86_64' : (nativeTarget == 'arm' ? 'armeabi-v7a' : 'arm64-v8a')"
+          if old not in s:
+              raise SystemExit('gradle abi line not found')
+          p.write_text(s.replace(old, new))
+          print('patched abi mapping')
+          for line in p.read_text().splitlines():
+              if 'nativeTarget' in line or 'nativeAbi' in line or 'targets =' in line or 'abiFilters' in line:
+                  print('  |', line.strip())
+          PY
+      - name: Install JavaScript dependencies
+        run: |
+          corepack enable
+          yarn install --immutable || yarn install
+      - name: Build web assets
+        run: yarn affine @affine/android build
+      - name: Capacitor sync
+        run: yarn workspace @affine/android cap sync
+      - name: Build unsigned release
+        working-directory: packages/frontend/apps/android/App
+        run: |
+          printf 'sdk.dir=%s\nrust.cargoCommand=%s/.cargo/bin/cargo\nrust.rustcCommand=%s/.cargo/bin/rustc\n' "$ANDROID_HOME" "$HOME" "$HOME" > local.properties
+          ./gradlew :app:assembleCanaryRelease --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx4g
+      - name: Shrink and sign APK
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=$(find packages/frontend/apps/android/App/app/build/outputs/apk -name '*-unsigned.apk' | head -1)
+          echo "input bytes: $(stat -c %s "$APK")"
+          rm -rf /tmp/apkx && mkdir -p /tmp/apkx
+          unzip -q "$APK" -d /tmp/apkx
+          echo "=== ABIs in built APK ==="
+          ls /tmp/apkx/lib
+          STRIP=$(ls -d "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip | tail -1)
+          find /tmp/apkx/lib -name '*.so' -print0 | xargs -0 -r "$STRIP" --strip-unneeded || true
+          find /tmp/apkx -name '*.dbg' -delete || true
+          find /tmp/apkx -name '*.so' -exec stat -c '%s %n' {} \; || true
+          ( cd /tmp/apkx && zip -q -r -9 /tmp/shrunk.apk . -x 'lib/*/*.so' && zip -q -0 -g /tmp/shrunk.apk lib/*/*.so )
+          "$BT/zipalign" -p -f 4 /tmp/shrunk.apk /tmp/shrunk-aligned.apk
+          OUT="$(dirname "$APK")/waraqa-armv7-release.apk"
+          printf '%s' "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/waraqa.keystore"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/waraqa.keystore" --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS }}" --ks-pass env:KP --key-pass env:KP --out "$OUT" /tmp/shrunk-aligned.apk
+          rm -f "$RUNNER_TEMP/waraqa.keystore" "$APK"
+          echo "=== signature ==="
+          "$BT/apksigner" verify --print-certs "$OUT" | head -8
+          echo "=== abi + elf check ==="
+          unzip -l "$OUT" | grep -E 'lib/' || true
+          mkdir -p /tmp/chk && unzip -o -q "$OUT" 'lib/*' -d /tmp/chk
+          for so in $(find /tmp/chk/lib -name '*.so'); do echo "$so"; readelf -h "$so" | grep -E 'Class|Machine|Type:'; done
+          if unzip -l "$OUT" | grep -q 'lib/arm64-v8a'; then echo "ERROR: arm64 libs present"; exit 1; fi
+          echo "final bytes: $(stat -c %s "$OUT")"
+          echo "final MB: $(( $(stat -c %s "$OUT") / 1048576 ))"
+        env:
+          KP: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: waraqa-release-armv7
+          path: |
+            packages/frontend/apps/android/App/app/build/outputs/apk/**/release/*.apk
+            packages/frontend/apps/android/App/app/build/outputs/mapping/**/mapping.txt
+            WARAQA-SOURCE.md
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: waraqa-1.0.0-armv7
+        run: |
+          set -euo pipefail
+          APK=$(find packages/frontend/apps/android/App/app/build/outputs/apk -name 'waraqa-armv7-release.apk' | head -1)
+          ls -l "$APK"
+          {
+            echo "Waraqa Android build - 32-bit ARM (armeabi-v7a)"
+            echo ""
+            echo "Package: com.eslam.waraqa"
+            echo "ABI: armeabi-v7a (32-bit ARM, armv7-linux-androideabi)"
+            echo "Source: AFFiNE 90d9ee1c85457452393dc53d5f693804c955ffbf (MIT/MPL/EE notices preserved in the app)"
+            echo "Built by GitHub Actions run $GITHUB_RUN_ID"
+            echo "Signing certificate SHA-256: E0:6C:1E:A9:45:20:84:1E:02:66:54:9A:97:1C:29:89:3F:09:D8:95:92:50:08:AB:0E:AA:98:BD:93:E2:EF:C8"
+          } > NOTES.txt
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" NOTES.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" NOTES.txt --repo "$GITHUB_REPOSITORY" --title "Waraqa $TAG" --notes "Signed 32-bit ARM (armeabi-v7a) APK for older/32-bit phones such as the Huawei Y6s (JAT-L29). Same signing key as waraqa-1.0.0-arm64, so either can replace the other."
+          fi
+
+  emulator:
+    needs: build
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: waraqa-release-armv7
+          path: /tmp/apk
+      - name: Boot armeabi-v7a API 28 emulator
+        run: |
+          set -x
+          SDK=/usr/local/lib/android/sdk
+          SDKM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          yes | "$SDKM" --install "platform-tools" "emulator" "system-images;android-28;default;armeabi-v7a" > /tmp/sdkm.log 2>&1 || tail -30 /tmp/sdkm.log
+          echo no | "$SDK"/cmdline-tools/*/bin/avdmanager create avd -n arm28 -k "system-images;android-28;default;armeabi-v7a" --force
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          adb start-server
+          nohup emulator -avd arm28 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 -partition-size 2048 -wipe-data > /tmp/emu.log 2>&1 &
+          echo "waiting for boot"
+          for i in $(seq 1 120); do
+            B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            echo "t=$((i*20))s boot=[$B]"
+            if [ "$B" = "1" ]; then break; fi
+            sleep 20
+          done
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abi
+      - name: Install and launch
+        run: |
+          set -x
+          SDK=/usr/local/lib/android/sdk
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          mkdir -p shots
+          APK=$(find /tmp/apk -name 'waraqa-armv7-release.apk' | head -1)
+          ls -l "$APK"
+          adb install -r -d "$APK" 2>&1 | tee shots/install.txt
+          adb shell pm list packages | grep -i waraqa | tee -a shots/install.txt
+          adb shell dumpsys package com.eslam.waraqa | grep -Ei "primaryCpuAbi|versionName|minSdk|targetSdk" | head -6 | tee -a shots/install.txt
+          adb shell am start -W -n com.eslam.waraqa/app.affine.pro.MainActivity 2>&1 | tee shots/start.txt
+          sleep 90
+          adb exec-out screencap -p > shots/01-launch.png
+          adb logcat -d -t 800 | grep -iE "waraqa|affine|AndroidRuntime|FATAL|UnsatisfiedLink" | tail -80 > shots/logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: armv7-emulator-shots
+          path: shots
+          retention-days: 14
