@@ -29,7 +29,7 @@ jobs:
           ref: 90d9ee1c85457452393dc53d5f693804c955ffbf
       - name: Free disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
           df -h
       - uses: actions/setup-node@v4
         with:
