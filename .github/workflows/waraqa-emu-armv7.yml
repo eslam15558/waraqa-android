@@ -15,16 +15,15 @@ jobs:
           curl -sL -o /tmp/apk/waraqa-armv7.apk \
             https://github.com/eslam15558/waraqa-android/releases/download/waraqa-1.0.0-armv7/waraqa-armv7-release.apk
           ls -l /tmp/apk
-          sha256sum /tmp/apk/waraqa-armv7.apk
       - name: Install SDK packages and system image
         run: |
           set -x
           SDK=/usr/local/lib/android/sdk
           SDKM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
-          echo "sdkmanager=$SDKM"
           yes | "$SDKM" --install "platform-tools" "emulator" "system-images;android-25;google_apis;armeabi-v7a" > /tmp/sdkm.log 2>&1 || tail -40 /tmp/sdkm.log
           ls "$SDK/system-images/android-25/google_apis/" 2>/dev/null || true
-          ls "$SDK/emulator" | head
+          "$SDK/emulator/emulator" -version 2>&1 | head -3
+          ls "$SDK/emulator/qemu/linux-x86_64/" 2>/dev/null | head
       - name: Boot armeabi-v7a emulator and test install
         run: |
           set -x
@@ -36,20 +35,19 @@ jobs:
           adb start-server
           nohup emulator -avd arm25 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > /tmp/emu.log 2>&1 &
           sleep 30
-          tail -30 /tmp/emu.log | tee shots/emulator-start.txt
           BOOT=""
           for i in $(seq 1 90); do
             BOOT=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
             echo "t=$((i*20))s boot=[$BOOT]"
             if [ "$BOOT" = "1" ]; then break; fi
-            if ! pgrep -f qemu-system > /dev/null; then echo "emulator process died"; tail -40 /tmp/emu.log; break; fi
+            if ! pgrep -f qemu-system > /dev/null; then echo "emulator process died"; break; fi
             sleep 20
           done
-          adb shell getprop ro.build.version.sdk | tee shots/sdk.txt
-          adb shell getprop ro.product.cpu.abi | tee -a shots/sdk.txt
+          echo "$BOOT" > /tmp/boot.txt
+          adb shell getprop ro.build.version.sdk > shots/sdk.txt 2>&1
+          adb shell getprop ro.product.cpu.abi >> shots/sdk.txt 2>&1
           if [ "$BOOT" != "1" ]; then
             echo "BOOT_FAILED"
-            tail -60 /tmp/emu.log | tee shots/emulator-fail.txt
             exit 0
           fi
           adb install -r -d /tmp/apk/waraqa-armv7.apk 2>&1 | tee shots/install.txt
@@ -60,6 +58,41 @@ jobs:
           adb exec-out screencap -p > shots/01-launch.png
           adb logcat -d -t 1500 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime|FATAL|UnsatisfiedLink|chromium" | tail -100 > shots/logcat.txt
           adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | head -3 | tee -a shots/logcat.txt
+      - name: Publish diagnostics to run summary
+        if: always()
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          {
+            echo '### emulator diagnostics'
+            echo ''
+            echo "boot_completed=[$(cat /tmp/boot.txt 2>/dev/null)]"
+            echo ''
+            echo '**install.txt**'
+            echo '```'
+            cat shots/install.txt 2>/dev/null || echo 'no install.txt (emulator never booted)'
+            echo '```'
+            echo '**start.txt**'
+            echo '```'
+            cat shots/start.txt 2>/dev/null || echo 'no start.txt'
+            echo '```'
+            echo '**sdk.txt**'
+            echo '```'
+            cat shots/sdk.txt 2>/dev/null || echo 'none'
+            echo '```'
+            echo '**accel-check**'
+            echo '```'
+            "$SDK/emulator/emulator" -accel-check 2>&1 | head -5
+            echo '```'
+            echo '**emu.log tail**'
+            echo '```'
+            tail -60 /tmp/emu.log 2>&1 || echo 'no emu.log'
+            echo '```'
+            echo '**logcat.txt**'
+            echo '```'
+            tail -40 shots/logcat.txt 2>/dev/null || echo 'none'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
