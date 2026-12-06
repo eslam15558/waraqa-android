@@ -1,0 +1,68 @@
+name: Waraqa armv7 emulator test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Download armv7 APK from release
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apk
+          curl -sL -o /tmp/apk/waraqa-armv7.apk \
+            https://github.com/eslam15558/waraqa-android/releases/download/waraqa-1.0.0-armv7/waraqa-armv7-release.apk
+          ls -l /tmp/apk
+          sha256sum /tmp/apk/waraqa-armv7.apk
+      - name: Install SDK packages and system image
+        run: |
+          set -x
+          SDK=/usr/local/lib/android/sdk
+          SDKM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --install "platform-tools" "emulator" "system-images;android-25;google_apis;armeabi-v7a" > /tmp/sdkm.log 2>&1 || tail -40 /tmp/sdkm.log
+          ls "$SDK/system-images/android-25/google_apis/" 2>/dev/null || true
+          ls "$SDK/emulator" | head
+      - name: Boot armeabi-v7a emulator and test install
+        run: |
+          set -x
+          SDK=/usr/local/lib/android/sdk
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          mkdir -p shots
+          AVDM=$(ls -d "$SDK"/cmdline-tools/*/bin/avdmanager | tail -1)
+          echo no | "$AVDM" create avd -n arm25 -k "system-images;android-25;google_apis;armeabi-v7a" --force || exit 1
+          adb start-server
+          nohup emulator -avd arm25 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > /tmp/emu.log 2>&1 &
+          sleep 30
+          tail -30 /tmp/emu.log | tee shots/emulator-start.txt
+          BOOT=""
+          for i in $(seq 1 90); do
+            BOOT=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            echo "t=$((i*20))s boot=[$BOOT]"
+            if [ "$BOOT" = "1" ]; then break; fi
+            if ! pgrep -f qemu-system > /dev/null; then echo "emulator process died"; tail -40 /tmp/emu.log; break; fi
+            sleep 20
+          done
+          adb shell getprop ro.build.version.sdk | tee shots/sdk.txt
+          adb shell getprop ro.product.cpu.abi | tee -a shots/sdk.txt
+          if [ "$BOOT" != "1" ]; then
+            echo "BOOT_FAILED"
+            tail -60 /tmp/emu.log | tee shots/emulator-fail.txt
+            exit 0
+          fi
+          adb install -r -d /tmp/apk/waraqa-armv7.apk 2>&1 | tee shots/install.txt
+          adb shell pm list packages 2>/dev/null | grep -i waraqa | tee -a shots/install.txt || true
+          adb shell dumpsys package com.eslam.waraqa 2>/dev/null | grep -Ei "primaryCpuAbi|versionName|minSdk|targetSdk" | head -6 | tee -a shots/install.txt
+          adb shell am start -W -n com.eslam.waraqa/app.affine.pro.MainActivity 2>&1 | tee shots/start.txt
+          sleep 120
+          adb exec-out screencap -p > shots/01-launch.png
+          adb logcat -d -t 1500 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime|FATAL|UnsatisfiedLink|chromium" | tail -100 > shots/logcat.txt
+          adb shell dumpsys window 2>/dev/null | grep mCurrentFocus | head -3 | tee -a shots/logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: armv7-emu-shots
+          path: shots
+          retention-days: 14
