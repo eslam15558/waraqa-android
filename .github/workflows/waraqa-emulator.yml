@@ -45,20 +45,24 @@ jobs:
             mkdir -p shots
             echo "device sdk: $(adb shell getprop ro.build.version.sdk)" | tee shots/device.txt
             echo "abi: $(adb shell getprop ro.product.cpu.abi)" | tee -a shots/device.txt
-            ls -l /tmp/apk | tee -a shots/device.txt
-            APK=$(ls /tmp/apk/*.apk | head -1)
+            find /tmp/apk -name '*.apk' | tee -a shots/device.txt
+            APK=$(find /tmp/apk -name '*.apk' | head -1)
             echo "apk: $APK" | tee -a shots/device.txt
-            BT=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -1)
-            "$BT/aapt2" dump badging "$APK" 2>&1 | head -3 | tee shots/badging.txt || true
-            adb install -r -d "$APK" 2>&1 | tee shots/install.txt
+            AAPT=$(find /usr/local/lib/android/sdk/build-tools -name aapt2 2>/dev/null | sort | tail -1)
+            echo "aapt2: $AAPT" | tee -a shots/device.txt
+            if [ -n "$AAPT" ] && [ -n "$APK" ]; then "$AAPT" dump badging "$APK" 2>&1 | head -3 | tee shots/badging.txt; fi
+            if [ -z "$APK" ]; then echo "NO_APK_FOUND" | tee -a shots/device.txt; else
+              adb install -r -d "$APK" 2>&1 | tee shots/install.txt
+            fi
             adb shell pm list packages 2>/dev/null | grep -i waraqa | tee shots/packages.txt || echo "NOT_INSTALLED" | tee -a shots/packages.txt
+            adb shell dumpsys package com.eslam.waraqa 2>/dev/null | grep -Ei "versionName|versionCode|targetSdk|minSdk|primaryCpuAbi|codePath" | head -10 | tee shots/sdk.txt || true
             COMP=$(adb shell cmd package resolve-activity --brief com.eslam.waraqa 2>/dev/null | tail -1 | tr -d '\r')
             echo "component: $COMP" | tee shots/activity.txt
-            adb shell am start -W -n "$COMP" 2>&1 | tee shots/start.txt
+            if [ -n "$COMP" ]; then adb shell am start -W -n "$COMP" 2>&1 | tee shots/start.txt; fi
             sleep 45
             adb exec-out screencap -p > shots/01-launch.png
             adb shell dumpsys window 2>/dev/null | grep -E "mCurrentFocus" | head -2 | tee shots/focus.txt || true
-            adb logcat -d -t 600 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime" | tail -120 > shots/logcat.txt || true
+            adb logcat -d -t 800 2>/dev/null | grep -iE "waraqa|affine|AndroidRuntime|FATAL" | tail -150 > shots/logcat.txt || true
       - name: Commit screenshots
         if: always()
         run: |
