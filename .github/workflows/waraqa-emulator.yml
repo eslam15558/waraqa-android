@@ -61,9 +61,11 @@ jobs:
           git config user.email "ci@example.invalid"
           mkdir -p test-artifacts
           cp -r shots/. test-artifacts/ 2>/dev/null || true
-          git add -A test-artifacts || true
+          ls -l test-artifacts || true
+          git checkout -B ci-shots
+          git add -A test-artifacts
           git commit -m "emulator screenshots for build run ${{ inputs.run_id }}" || echo "nothing to commit"
-          git push origin HEAD:renovate/major-android.gradle.plugin || true
+          git push -f origin HEAD:refs/heads/ci-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
