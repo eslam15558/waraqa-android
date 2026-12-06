@@ -112,41 +112,40 @@ jobs:
           dump 01
           log "=== step: open new page ==="
           adb shell input tap 270 600
-          sleep 6
-          shot 02-after-new-tap
-          dump 02
-          log "=== step: type arabic title ==="
+          sleep 7
+          shot 02-new-doc
+          log "=== step: focus title and type arabic ==="
+          adb shell input tap 160 85
+          sleep 4
+          shot 03-title-focused
           B64=$(printf '%s' 'اختبار ورقة' | base64 | tr -d '\n')
           log "b64=$B64"
           adb shell am broadcast -a ADB_INPUT_B64 --es msg "$B64" 2>&1 | tee -a shots/actions.txt
+          sleep 4
+          shot 04-arabic-title
+          adb shell input keyevent 66 2>&1 | tee -a shots/actions.txt || true
+          sleep 3
+          shot 05-after-enter
+          log "=== step: switch to canvas (probe top-right icons) ==="
+          adb shell input tap 262 20
+          sleep 5
+          shot 06-topright-icon
+          adb shell input tap 292 20
+          sleep 5
+          shot 07-dots-menu
+          adb shell input keyevent 4
           sleep 2
-          grep -o 'text="[^"]*"' shots/ui-03.xml 2>/dev/null | head -20 | tee -a shots/actions.txt || true
-          sleep 3
-          adb shell am broadcast -a ADB_INPUT_ENTER 2>&1 | tee -a shots/actions.txt || true
-          sleep 3
-          shot 03-arabic-title
-          dump 03
-          log "=== step: switch to canvas ==="
-          tapre 04 "edgeless|canvas|whiteboard|switch view"
-          dump 05
-          XY=$(python3 /tmp/tapre.py shots/ui-05.xml "more|options|menu|\.\.\.")
-          if [ -n "$XY" ] && ! grep -qiE "edgeless|canvas" shots/ui-05.xml; then
-            log "trying more-menu at [$XY]"
-            adb shell input tap $XY
-            sleep 3
-            tapre 06 "edgeless|canvas|whiteboard"
-          fi
-          sleep 3
-          shot 07-canvas
-          dump 07
+          shot 08-after-back
+          log "=== step: persistence check ==="
+          sleep 5
           log "=== step: persistence check ==="
           adb shell am force-stop com.eslam.waraqa
           sleep 3
           adb shell am start -W -n "$COMP" 2>&1 | tee -a shots/restart.txt
           sleep 30
-          shot 08-after-restart
-          dump 08
-          if grep -q "اختبار ورقة" shots/ui-08.xml; then
+          shot 09-after-restart
+          dump 09
+          if grep -q "اختبار ورقة" shots/ui-09.xml; then
             echo "PERSIST=yes" | tee -a shots/persist.txt
           else
             echo "PERSIST=not-found-on-home" | tee -a shots/persist.txt
